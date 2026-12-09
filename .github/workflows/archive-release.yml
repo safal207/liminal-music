@@ -1,0 +1,62 @@
+name: Validate and publish LIMINAL archive
+on:
+  push:
+    branches: [main]
+    paths: ['LIMINAL_MUSIC_3_Release_Source.zip']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: liminal-pages
+  cancel-in-progress: false
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify and extract approved release
+        run: |
+          echo 'b64648311da13ad3690968199c03dcd690580acbaa3a7b4208bf68d694e21c14  LIMINAL_MUSIC_3_Release_Source.zip' | sha256sum -c -
+          unzip -q LIMINAL_MUSIC_3_Release_Source.zip -d release
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install and build
+        working-directory: release/liminal-music
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+      - name: Install browser
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+      - name: Public release QA
+        working-directory: release/liminal-music
+        run: npm test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-report
+          path: release/liminal-music/qa-results.json
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: release/liminal-music/dist-public
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: qa
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy tested build
+        id: deployment
+        uses: actions/deploy-pages@v4
