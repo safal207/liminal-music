@@ -2,7 +2,7 @@ name: Validate and publish LIMINAL archive
 on:
   push:
     branches: [main]
-    paths: ['LIMINAL_MUSIC_3_Release_Source.zip']
+    paths: ['LIMINAL_MUSIC_3_Release_Source.zip', '.github/workflows/archive-release.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   qa:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -49,7 +49,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     needs: qa
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       pages: write
       id-token: write
