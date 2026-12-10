@@ -1,0 +1,82 @@
+name: Production Lighthouse and Mobile QA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/production-qa.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      SITE: https://safal207.github.io/liminal-music/
+      VIDEO: https://www.youtube.com/watch?v=bLhQXMGM47I
+    steps:
+      - name: Install audit tools
+        run: |
+          npm install --no-audit --no-fund lighthouse@12 playwright@1.57.0
+          npx playwright install --with-deps chromium
+          mkdir -p reports
+      - name: Lighthouse mobile
+        run: |
+          npx lighthouse "$SITE" --chrome-flags="--headless --no-sandbox" --only-categories=performance,accessibility,best-practices,seo --output=json --output=html --output-path=reports/lighthouse-mobile
+      - name: Mobile production and media checks
+        if: always()
+        run: |
+          mkdir -p reports
+          node --input-type=module <<'JS'
+          import { chromium } from 'playwright';
+          import fs from 'node:fs';
+          const browser = await chromium.launch({headless:true});
+          const results = [];
+          for (const width of [320,390,768,1440]) {
+            const page = await browser.newPage({viewport:{width,height:844},isMobile:width<768,hasTouch:width<768});
+            const errors=[],bad=[];
+            page.on('pageerror', e=>errors.push(e.message));
+            page.on('response', r=>{if(r.status()>=400 && r.url().startsWith(process.env.SITE))bad.push({url:r.url(),status:r.status()});});
+            try {
+              const response=await page.goto(process.env.SITE,{waitUntil:'domcontentloaded',timeout:30000});
+              await page.locator('h1').first().waitFor({timeout:15000});
+              const data=await page.evaluate(()=>({title:document.title,overflow:document.documentElement.scrollWidth>innerWidth,viewport:document.querySelector('meta[name=viewport]')?.content,ogImage:document.querySelector('meta[property="og:image"]')?.content,videoLink:[...document.querySelectorAll('a[href]')].some(a=>a.href.includes('bLhQXMGM47I'))}));
+              await page.screenshot({path:'reports/site-'+width+'.png',fullPage:true,timeout:20000});
+              results.push({width,status:response?.status(),...data,errors,bad,pass:response?.ok()&&!data.overflow&&data.videoLink&&errors.length===0&&bad.length===0});
+            } catch(e){results.push({width,pass:false,error:String(e)});}
+            await page.close();
+          }
+          const video=await browser.newPage();
+          let playback;
+          try {
+            const response=await video.goto(process.env.VIDEO,{waitUntil:'domcontentloaded',timeout:30000});
+            await video.locator('video').first().waitFor({timeout:15000});
+            const media=video.locator('video').first();
+            await media.click({timeout:5000}).catch(()=>{});
+            const start=await media.evaluate(v=>v.currentTime);
+            await video.waitForTimeout(5000);
+            const end=await media.evaluate(v=>({time:v.currentTime,paused:v.paused,readyState:v.readyState}));
+            playback={status:response?.status(),title:await video.title(),start,end,verified:end.time>start+1&&!end.paused};
+          } catch(e){playback={verified:false,reason:String(e)};}
+          await video.screenshot({path:'reports/video.png',timeout:10000}).catch(()=>{});
+          await browser.close();
+          fs.writeFileSync('reports/production.json',JSON.stringify({results,playback},null,2));
+          console.log(JSON.stringify({results,playback},null,2));
+          if(results.some(r=>!r.pass)) process.exitCode=1;
+          JS
+      - name: Report Lighthouse scores
+        if: always()
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const p='reports/lighthouse-mobile.report.json';
+          if(!fs.existsSync(p)){console.log('No Lighthouse report');process.exit(1);}
+          const r=JSON.parse(fs.readFileSync(p,'utf8'));
+          console.log(JSON.stringify({scores:Object.fromEntries(Object.entries(r.categories).map(([k,v])=>[k,v.score===null?null:Math.round(v.score*100)])),metrics:Object.fromEntries(['first-contentful-paint','largest-contentful-paint','total-blocking-time','cumulative-layout-shift','speed-index'].map(k=>[k,r.audits[k]?.displayValue])),runtimeError:r.runtimeError},null,2));
+          if(r.runtimeError)process.exit(1);
+          JS
+      - name: Upload audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-qa
+          path: reports/
