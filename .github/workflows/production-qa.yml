@@ -1,13 +1,15 @@
 name: Production Lighthouse and Mobile QA
 on:
   workflow_dispatch:
-  push:
+  workflow_run:
+    workflows: ['Validate and publish LIMINAL archive']
+    types: [completed]
     branches: [main]
-    paths: ['.github/workflows/production-qa.yml']
 permissions:
   contents: read
 jobs:
   audit:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -30,6 +32,11 @@ jobs:
           import { chromium } from 'playwright';
           import fs from 'node:fs';
           const browser = await chromium.launch({headless:true});
+          const expectedOG = new URL('assets/thumbnail.jpg', process.env.SITE).href;
+          const preview = await browser.newContext();
+          const ogResponse = await preview.request.get(expectedOG);
+          const ogAsset = {url:expectedOG,status:ogResponse.status(),type:ogResponse.headers()['content-type']};
+          await preview.close();
           const results = [];
           for (const width of [320,390,768,1440]) {
             const page = await browser.newPage({viewport:{width,height:844},isMobile:width<768,hasTouch:width<768});
@@ -41,27 +48,40 @@ jobs:
               await page.locator('h1').first().waitFor({timeout:15000});
               const data=await page.evaluate(()=>({title:document.title,overflow:document.documentElement.scrollWidth>innerWidth,viewport:document.querySelector('meta[name=viewport]')?.content,ogImage:document.querySelector('meta[property="og:image"]')?.content,videoLink:[...document.querySelectorAll('a[href]')].some(a=>a.href.includes('bLhQXMGM47I'))}));
               await page.screenshot({path:'reports/site-'+width+'.png',fullPage:true,timeout:20000});
-              results.push({width,status:response?.status(),...data,errors,bad,pass:response?.ok()&&!data.overflow&&data.videoLink&&errors.length===0&&bad.length===0});
+              results.push({width,status:response?.status(),...data,errors,bad,pass:response?.ok()&&!data.overflow&&data.videoLink&&data.ogImage===expectedOG&&ogAsset.status===200&&ogAsset.type?.startsWith('image/')&&errors.length===0&&bad.length===0});
             } catch(e){results.push({width,pass:false,error:String(e)});}
             await page.close();
           }
           const video=await browser.newPage();
+          const failures=[], consoleErrors=[];
+          video.on('requestfailed',r=>{if(failures.length<30)failures.push({host:new URL(r.url()).hostname,error:r.failure()?.errorText});});
+          video.on('console',m=>{if(m.type()==='error'&&consoleErrors.length<15)consoleErrors.push(m.text().slice(0,250));});
+          const snap=()=>video.evaluate(()=>{
+            const p=document.querySelector('#movie_player'), v=document.querySelector('video');
+            const r=p?.getPlayerResponse?.(), d=p?.getVideoData?.();
+            return {videoId:d?.video_id??r?.videoDetails?.videoId??null,playability:r?.playabilityStatus?.status??null,reason:r?.playabilityStatus?.reason??null,playerState:p?.getPlayerState?.()??null,ad:!!p?.classList.contains('ad-showing'),time:v?.currentTime??null,duration:Number.isFinite(v?.duration)?v.duration:null,paused:v?.paused??null,readyState:v?.readyState??null,mediaError:v?.error?.message??null,visibleError:document.querySelector('.ytp-error-content-wrap')?.innerText?.slice(0,500)??null};
+          });
           let playback;
           try {
             const response=await video.goto(process.env.VIDEO,{waitUntil:'domcontentloaded',timeout:30000});
-            await video.locator('video').first().waitFor({timeout:15000});
-            const media=video.locator('video').first();
-            await media.click({timeout:5000}).catch(()=>{});
-            const start=await media.evaluate(v=>v.currentTime);
-            await video.waitForTimeout(5000);
-            const end=await media.evaluate(v=>({time:v.currentTime,paused:v.paused,readyState:v.readyState}));
-            playback={status:response?.status(),title:await video.title(),start,end,verified:end.time>start+1&&!end.paused};
-          } catch(e){playback={verified:false,reason:String(e)};}
+            await video.locator('#movie_player').waitFor({timeout:15000}).catch(()=>{});
+            const before=await snap();
+            if(before.paused!==false){
+              const play=video.locator('.ytp-large-play-button:visible, .ytp-play-button[aria-label^="Play"]:visible').first();
+              if(await play.count()) await play.click({timeout:5000}).catch(()=>{});
+            }
+            const samples=[];
+            for(let i=0;i<6;i++){await video.waitForTimeout(3000);samples.push(await snap());}
+            const valid=samples.filter(s=>s.videoId==='bLhQXMGM47I'&&!s.ad&&s.paused===false&&s.readyState>=2&&s.duration>=175&&s.duration<=181&&typeof s.time==='number');
+            const verified=valid.some((s,i)=>i>0&&s.time>valid[i-1].time+1);
+            playback={status:response?.status(),title:await video.title(),before,samples,verified,verdict:verified?'PASS':'UNVERIFIED',failures,consoleErrors};
+          } catch(e){playback={verified:false,verdict:'UNVERIFIED',reason:String(e),failures,consoleErrors};}
           await video.screenshot({path:'reports/video.png',timeout:10000}).catch(()=>{});
           await browser.close();
-          fs.writeFileSync('reports/production.json',JSON.stringify({results,playback},null,2));
-          console.log(JSON.stringify({results,playback},null,2));
+          fs.writeFileSync('reports/production.json',JSON.stringify({results,ogAsset,playback},null,2));
+          console.log(JSON.stringify({results,ogAsset,playback},null,2));
           if(results.some(r=>!r.pass)) process.exitCode=1;
+          if(!playback.verified) console.log('::warning title=YouTube playback unverified::See production.json; website checks and video playback are separate verdicts.');
           JS
       - name: Report Lighthouse scores
         if: always()
