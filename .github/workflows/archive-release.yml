@@ -43,6 +43,46 @@ jobs:
         with:
           name: qa-report
           path: release/liminal-music/qa-results.json
+      - name: Apply 3.0.2 Open Graph metadata hotfix
+        working-directory: release/liminal-music
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from html.parser import HTMLParser
+          import re
+          root = Path('dist-public')
+          index = root / 'index.html'
+          raw = index.read_text(encoding='utf-8')
+          expected = 'https://safal207.github.io/liminal-music/assets/thumbnail.jpg'
+          asset = root / 'assets/thumbnail.jpg'
+          assert asset.is_file() and asset.stat().st_size > 0, 'Missing approved social thumbnail'
+          class Metadata(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.images = []
+              def handle_starttag(self, tag, attrs):
+                  a = dict(attrs)
+                  if tag == 'meta' and a.get('property') == 'og:image':
+                      self.images.append(a.get('content'))
+          before = Metadata()
+          before.feed(raw)
+          assert before.images == ['./assets/thumbnail.jpg'] or before.images == [expected], before.images
+          if before.images == [expected]:
+              patched = raw
+          else:
+              pattern = r'(<meta\b[^>]*\bcontent\s*=\s*["\x27])\./assets/thumbnail\.jpg(?=["\x27][^>]*>)'
+              candidates = list(re.finditer(pattern, raw, flags=re.I))
+              assert len(candidates) == 1, 'Unexpected metadata layout; refusing broad rewrite'
+              assert re.search(r'\bproperty\s*=\s*["\x27]og:image["\x27]', raw[candidates[0].start():raw.index('>', candidates[0].end())+1], flags=re.I), 'Expected OG tag'
+              patched, count = re.subn(pattern, lambda m: m.group(1) + expected, raw, count=1, flags=re.I)
+              assert count == 1
+              assert patched.replace(expected, './assets/thumbnail.jpg', 1) == raw, 'Unexpected non-metadata change'
+          after = Metadata()
+          after.feed(patched)
+          assert after.images == [expected], after.images
+          index.write_text(patched, encoding='utf-8')
+          print('PASS 3.0.2 absolute og:image; approved artwork exists; no other HTML changes')
+          PY
       - uses: actions/upload-pages-artifact@v3
         with:
           path: release/liminal-music/dist-public
