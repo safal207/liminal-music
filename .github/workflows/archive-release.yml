@@ -95,6 +95,15 @@ jobs:
         with:
           name: release31-qa
           path: release/liminal-music/release31-qa.json
+      - name: Apply verified LIMINAL MUSIC 3.2 video gallery
+        run: python release-tools/release32.py release/liminal-music/dist-public
+      - name: Verify 3.2 gallery, existing releases and local media playback
+        run: python release-tools/release32.py release/liminal-music/dist-public --qa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release32-qa
+          path: release32-qa.json
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main'
         with:
