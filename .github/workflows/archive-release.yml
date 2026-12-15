@@ -29,6 +29,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Route the header to the current catalogue and press kit
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          app = Path('release/liminal-music/src/App.jsx')
+          source = app.read_bytes().decode('utf-8')
+          substitutions = (
+              ("['album','Music']", "['liminal31','Music']"),
+              ("href={'#'+id} onClick", "href={id==='press'?'./press-kit-3.1.html':'#'+id} onClick"),
+              ('className="btn btn-small" href="#album">Listen', 'className="btn btn-small" href="#liminal31">Listen'),
+          )
+          for before, after in substitutions:
+              assert source.count(before) == 1, before
+              source = source.replace(before, after, 1)
+          app.write_bytes(source.encode('utf-8'))
+          PY
       - name: Install and build
         working-directory: release/liminal-music
         run: |

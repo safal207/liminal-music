@@ -7,6 +7,7 @@ import functools
 import html
 import http.server
 import json
+import re
 from pathlib import Path
 import threading
 
@@ -107,7 +108,7 @@ def apply(root):
     print("PASS: additive 3.1 content; original index preserved; no original assets replaced")
 
 def qa(root):
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import expect, sync_playwright
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(root.parent))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -127,6 +128,27 @@ def qa(root):
                 page.locator("h1").first.wait_for()
                 panel = page.locator("#liminal31")
                 assert panel.count() == 1 and panel.is_visible(), "Release panel missing"
+                header = page.locator("header")
+                listen = header.get_by_role("link", name=re.compile(r"^Listen$", re.I))
+                assert listen.get_attribute("href") == "#liminal31"
+                if listen.is_visible():
+                    listen.click()
+                    page.wait_for_url("**/#liminal31")
+                    expect(panel.get_by_role("heading", name="Official listening catalogue")).to_be_in_viewport()
+
+                menu = header.get_by_role("button", name="Open navigation")
+                nav = header.get_by_role("navigation", name="Main navigation")
+                def open_navigation():
+                    if menu.is_visible():
+                        menu.click()
+                    expect(nav).to_be_visible()
+
+                page.goto(base, wait_until="networkidle")
+                open_navigation()
+                nav.get_by_role("link", name=re.compile(r"^Music$", re.I)).click()
+                page.wait_for_url("**/#liminal31")
+                expect(panel.get_by_role("heading", name="Official listening catalogue")).to_be_in_viewport()
+
                 panel.scroll_into_view_if_needed()
                 assert panel.get_by_role("heading", name="Seek the Supermind", exact=True).is_visible()
                 assert panel.locator("blockquote").inner_text() == "“" + QUOTE + "”"
@@ -137,6 +159,10 @@ def qa(root):
                     assert panel.get_by_role("link", name=f"Listen to {title} on YouTube").get_attribute("href") == f"https://www.youtube.com/watch?v={video}"
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Homepage overflow"
                 panel.get_by_role("link", name="Press Kit 3.1").click()
+                page.wait_for_url("**/press-kit-3.1.html")
+                page.goto(base, wait_until="networkidle")
+                open_navigation()
+                nav.get_by_role("link", name=re.compile(r"^Press$", re.I)).click()
                 page.wait_for_url("**/press-kit-3.1.html")
                 assert page.get_by_role("heading", name="Alex Lim — LIMINAL MUSIC", exact=True).is_visible()
                 assert page.locator("blockquote").inner_text() == "“" + QUOTE + "”"
@@ -150,7 +176,7 @@ def qa(root):
                 page.wait_for_url("**/#liminal31")
                 assert page.locator("#liminal31").is_visible()
                 assert not errors and not bad, (errors, bad)
-                results.append({"width":width, "homepage":True,"catalogue":True,"editorial":True,"press_kit":True,"return_link":True,"overflow":False,"errors":errors,"bad_responses":bad})
+                results.append({"width":width, "homepage":True,"catalogue":True,"editorial":True,"press_kit":True,"return_link":True,"navigation":True,"overflow":False,"errors":errors,"bad_responses":bad})
                 page.close()
             browser.close()
     finally:
