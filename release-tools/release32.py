@@ -62,7 +62,11 @@ def apply(root):
                 '<p class="l32-note">AI-assisted music and visuals. Creative direction: Alex Lim. '
                 'Viewing only; no additional permission to broadcast, reuse or license the recordings is granted.</p>'
                 '<p><a href="#liminal31">Back to the official catalogue</a> · <a href="./press-kit-3.1.html">Press Kit 3.1</a></p></div></section>')
-    link = '<link rel="stylesheet" href="./video-gallery/gallery.css">'
+    # Reserve the first viewport until React mounts; the appended static sections
+    # must not flash above the application and then move below it.
+    link = ('<style id="l32-layout-stability">body > #root:empty{min-height:100vh}</style>'
+            '<noscript><style>body > #root:empty{min-height:0}</style></noscript>'
+            '<link rel="stylesheet" href="./video-gallery/gallery.css">')
     patched = raw.replace("</head>", link + "</head>", 1).replace("</body>", fragment + "</body>", 1)
     assert patched.replace(link,"",1).replace(fragment,"",1) == raw
     index.write_text(patched, encoding="utf-8")
@@ -74,6 +78,15 @@ def check(base, report):
     results = []
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
+        # Simulate the initial HTML before the JS bundle mounts. The catalogue
+        # must already be below the viewport, preventing its initial flash.
+        initial = browser.new_page(viewport={"width":390,"height":844})
+        initial.route("**/*", lambda route: route.abort() if route.request.resource_type == "script" else route.continue_())
+        response = initial.goto(base,wait_until="load")
+        assert response and response.ok
+        assert initial.locator("#root:empty").count() == 1
+        assert initial.evaluate("document.querySelector('#liminal31').getBoundingClientRect().top >= innerHeight - 1"), "Catalogue flashes in first viewport before React mounts"
+        initial.close()
         for width in (320,390,768,1440):
             page = browser.new_page(viewport={"width":width,"height":844})
             errors, bad = [], []
@@ -102,8 +115,8 @@ def check(base, report):
                 assert video.locator("source").get_attribute("src") == "./video-gallery/"+filename
                 poster_response = page.request.get(base+"video-gallery/"+poster)
                 assert poster_response.ok and poster_response.headers.get("content-type","").startswith("image/")
-                # Only request full decoding at desktop width; mobile checks remain lightweight.
-                if width == 1440:
+                # Verify real decoding and playback at a mobile and desktop viewport.
+                if width in (390, 1440):
                     video.evaluate("(v) => {v.muted=true; v.load();}")
                     page.wait_for_function("(id) => { const v=document.getElementById(id); return v.readyState>=1 || !!v.error; }",arg=key+"-player",timeout=30000)
                     info = video.evaluate("(v)=>({duration:v.duration,width:v.videoWidth,height:v.videoHeight,error:v.error?.message??null})")
