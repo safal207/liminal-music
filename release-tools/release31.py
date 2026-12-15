@@ -7,6 +7,7 @@ import functools
 import html
 import http.server
 import json
+import re
 from pathlib import Path
 import threading
 
@@ -36,6 +37,7 @@ CSS = """
 #liminal31 a:focus-visible,.liminal31-press a:focus-visible {outline:3px solid #fff;outline-offset:4px}
 #liminal31 .l31-grid,.liminal31-press .l31-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px;margin:24px 0}
 #liminal31 .l31-track,.liminal31-press .l31-track {padding:20px;border:1px solid #49566b;border-radius:12px;background:#1a2230;min-width:0}
+#liminal31 #seek-the-supermind {scroll-margin-top:88px}
 #liminal31 .l31-track h3,.liminal31-press .l31-track h3 {font-size:1.15rem;line-height:1.35;margin:8px 0;color:#fff}
 #liminal31 .l31-track a,.liminal31-press .l31-track a {display:inline-flex;align-items:center;min-height:44px;font-weight:600}
 #liminal31 blockquote,.liminal31-press blockquote {margin:16px 0;padding:16px 20px;border-left:3px solid #b4c6df;background:#1a2230;font-size:1.12rem}
@@ -48,9 +50,11 @@ CSS = """
 def esc(s):
     return html.escape(s, quote=True)
 
-def tracks():
+def tracks(*, catalogue=False):
     return '<div class="l31-grid">' + ''.join(
-        f'<article class="l31-track"><div class="l31-eyebrow">Chapter {num}</div>'
+        '<article class="l31-track"' +
+        (' id="seek-the-supermind"' if catalogue and num == "03" else '') +
+        f'><div class="l31-eyebrow">Chapter {num}</div>'
         f'<h3>{esc(title)}</h3><p>{esc(desc)}</p>'
         f'<a href="https://www.youtube.com/watch?v={video}">Listen to {esc(title)} on YouTube</a></article>'
         for num, title, video, desc in TRACKS
@@ -66,7 +70,7 @@ def section():
             '<div class="l31-inner"><div class="l31-eyebrow">LIMINAL MUSIC · Release 3.1</div>'
             '<h2 id="liminal31-title">Beyond the Threshold</h2>'
             '<p>Alex Lim — three chapters exploring the boundary between human and artificial intelligence.</p>'
-            '<h3>Official listening catalogue</h3>' + tracks() + editorial() +
+            '<h3>Official listening catalogue</h3>' + tracks(catalogue=True) + editorial() +
             '<p><a class="l31-cta" href="./press-kit-3.1.html">Press Kit 3.1</a>'
             f'<a class="l31-cta" href="{CHANNEL}">Official YouTube channel</a></p>'
             '<p class="l31-note">' + esc(RIGHTS) + '</p></div></section>')
@@ -107,7 +111,7 @@ def apply(root):
     print("PASS: additive 3.1 content; original index preserved; no original assets replaced")
 
 def qa(root):
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import expect, sync_playwright
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(root.parent))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -127,6 +131,31 @@ def qa(root):
                 page.locator("h1").first.wait_for()
                 panel = page.locator("#liminal31")
                 assert panel.count() == 1 and panel.is_visible(), "Release panel missing"
+                header = page.locator("header")
+                listen = header.get_by_role("link", name=re.compile(r"^Listen$", re.I))
+                assert listen.get_attribute("href") == "#liminal31"
+                if listen.is_visible():
+                    listen.click()
+                    page.wait_for_url("**/#liminal31")
+                    expect(panel.get_by_role("heading", name="Official listening catalogue")).to_be_in_viewport()
+
+                menu = header.get_by_role("button", name="Open navigation")
+                nav = header.get_by_role("navigation", name="Main navigation")
+                def open_navigation():
+                    if menu.is_visible():
+                        menu.click()
+                    expect(nav).to_be_visible()
+
+                page.goto(base, wait_until="networkidle")
+                open_navigation()
+                nav.get_by_role("link", name=re.compile(r"^Music$", re.I)).click()
+                page.wait_for_url("**/#liminal31")
+                expect(panel.get_by_role("heading", name="Official listening catalogue")).to_be_in_viewport()
+
+                page.goto(base + "#seek-the-supermind", wait_until="networkidle")
+                seek = panel.locator("#seek-the-supermind")
+                assert seek.count() == 1
+                expect(seek.get_by_role("heading", name="Seek the Supermind")).to_be_in_viewport()
                 panel.scroll_into_view_if_needed()
                 assert panel.get_by_role("heading", name="Seek the Supermind", exact=True).is_visible()
                 assert panel.locator("blockquote").inner_text() == "“" + QUOTE + "”"
@@ -136,7 +165,9 @@ def qa(root):
                 for _, title, video, _ in TRACKS:
                     assert panel.get_by_role("link", name=f"Listen to {title} on YouTube").get_attribute("href") == f"https://www.youtube.com/watch?v={video}"
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Homepage overflow"
-                panel.get_by_role("link", name="Press Kit 3.1").click()
+                page.goto(base, wait_until="networkidle")
+                open_navigation()
+                nav.get_by_role("link", name=re.compile(r"^Press$", re.I)).click()
                 page.wait_for_url("**/press-kit-3.1.html")
                 assert page.get_by_role("heading", name="Alex Lim — LIMINAL MUSIC", exact=True).is_visible()
                 assert page.locator("blockquote").inner_text() == "“" + QUOTE + "”"
@@ -150,7 +181,7 @@ def qa(root):
                 page.wait_for_url("**/#liminal31")
                 assert page.locator("#liminal31").is_visible()
                 assert not errors and not bad, (errors, bad)
-                results.append({"width":width, "homepage":True,"catalogue":True,"editorial":True,"press_kit":True,"return_link":True,"overflow":False,"errors":errors,"bad_responses":bad})
+                results.append({"width":width, "homepage":True,"catalogue":True,"editorial":True,"press_kit":True,"return_link":True,"navigation":True,"seek_deep_link":True,"overflow":False,"errors":errors,"bad_responses":bad})
                 page.close()
             browser.close()
     finally:
