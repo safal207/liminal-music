@@ -152,10 +152,16 @@ def qa(root):
                 page.wait_for_url("**/#liminal31")
                 expect(panel.get_by_role("heading", name="Official listening catalogue")).to_be_in_viewport()
 
-                page.goto(base + "#seek-the-supermind", wait_until="networkidle")
-                seek = panel.locator("#seek-the-supermind")
-                assert seek.count() == 1
-                expect(seek.get_by_role("heading", name="Seek the Supermind")).to_be_in_viewport()
+                # An incoming outreach link opens the site in a new tab.
+                direct = browser.new_page(viewport={"width": width, "height": 844})
+                try:
+                    direct.goto(base + "#seek-the-supermind", wait_until="networkidle")
+                    direct.locator("h1").first.wait_for()
+                    seek = direct.locator("#liminal31 #seek-the-supermind")
+                    assert seek.count() == 1
+                    expect(seek.get_by_role("heading", name="Seek the Supermind")).to_be_in_viewport()
+                finally:
+                    direct.close()
                 panel.scroll_into_view_if_needed()
                 assert panel.get_by_role("heading", name="Seek the Supermind", exact=True).is_visible()
                 assert panel.locator("blockquote").inner_text() == "“" + QUOTE + "”"
