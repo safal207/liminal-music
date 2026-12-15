@@ -50,8 +50,19 @@ def apply(root):
         for part in parts:
             with part.open("rb") as src:
                 shutil.copyfileobj(src, out)
-    for name in ("seek-teaser.mp4","seek-poster.jpg","living-poster.jpg","living-square.mp4","living-square-poster.jpg","living-square.vtt"):
+    for name in ("seek-teaser.mp4","seek-poster.jpg","living-poster.jpg"):
         shutil.copyfile(MEDIA / name, target / name)
+    import io
+    import zipfile
+    square_parts = sorted(MEDIA.glob("living-square.zip.part*"))
+    assert [p.name for p in square_parts] == [f"living-square.zip.part{i:02}" for i in range(9)]
+    archive = b"".join(p.read_bytes() for p in square_parts)
+    assert hashlib.sha256(archive).hexdigest() == "c20498722ddbac97da00114b50b9555e3f8c8a6ee71f53021fa037581f673380"
+    with zipfile.ZipFile(io.BytesIO(archive)) as z:
+        names = ("living-square.mp4","living-square-poster.jpg","living-square.vtt")
+        assert sorted(z.namelist()) == sorted(names)
+        for name in names:
+            (target / name).write_bytes(z.read(name))
     for _, _, _, filename, poster, _, _, _, checksum in VIDEOS:
         assert sha(target / filename) == checksum, f"Corrupt media: {filename}"
         assert (target / poster).read_bytes().startswith(b"\xff\xd8")
