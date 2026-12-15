@@ -16,6 +16,13 @@ jobs:
       SITE: https://safal207.github.io/liminal-music/
       VIDEO: https://www.youtube.com/watch?v=bLhQXMGM47I
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Install audit tools
         run: |
           npm install --no-audit --no-fund lighthouse@12 playwright@1.57.0
@@ -83,6 +90,13 @@ jobs:
           if(results.some(r=>!r.pass)) process.exitCode=1;
           if(!playback.verified) console.log('::warning title=YouTube playback unverified::See production.json; website checks and video playback are separate verdicts.');
           JS
+      - name: Verify published 3.2 media, catalogue, editorial and press kit
+        if: always()
+        run: |
+          if [ -f release-tools/release32.py ]; then
+            python -m pip install playwright==1.57.0
+            python release-tools/release32.py --url "$SITE" --report reports/release32-production.json
+          fi
       - name: Report Lighthouse scores
         if: always()
         run: |
