@@ -2,7 +2,10 @@ name: Validate and publish LIMINAL archive
 on:
   push:
     branches: [main]
-    paths: ['LIMINAL_MUSIC_3_Release_Source.zip', '.github/workflows/archive-release.yml']
+    paths: ['LIMINAL_MUSIC_3_Release_Source.zip', '.github/workflows/archive-release.yml', 'release-tools/**']
+  pull_request:
+    branches: [main]
+    paths: ['LIMINAL_MUSIC_3_Release_Source.zip', '.github/workflows/archive-release.yml', 'release-tools/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -83,7 +86,17 @@ jobs:
           index.write_text(patched, encoding='utf-8')
           print('PASS 3.0.2 absolute og:image; approved artwork exists; no other HTML changes')
           PY
+      - name: Apply additive LIMINAL MUSIC 3.1 release
+        run: python release-tools/release31.py release/liminal-music/dist-public
+      - name: Verify 3.1 content and press kit at four viewport widths
+        run: python release-tools/release31.py release/liminal-music/dist-public --qa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release31-qa
+          path: release/liminal-music/release31-qa.json
       - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
         with:
           path: release/liminal-music/dist-public
   deploy:
