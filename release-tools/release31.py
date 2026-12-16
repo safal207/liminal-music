@@ -40,6 +40,9 @@ CSS = """
 #liminal31 .l31-track h3,.liminal31-press .l31-track h3 {font-size:1.15rem;line-height:1.35;margin:8px 0;color:#fff}
 #liminal31 .l31-track a,.liminal31-press .l31-track a {display:inline-flex;align-items:center;min-height:44px;font-weight:600}
 #liminal31 blockquote,.liminal31-press blockquote {margin:16px 0;padding:16px 20px;border-left:3px solid #b4c6df;background:#1a2230;font-size:1.12rem}
+#liminal31 .l31-editorial-card {max-width:760px;margin:0;padding:clamp(16px,3vw,24px);border:1px solid #49566b;border-radius:12px;background:#1a2230}
+#liminal31 .l31-editorial-card blockquote {margin:12px 0;padding:4px 16px}
+#liminal31 .l31-editorial-card .l31-note {margin-bottom:0}
 #liminal31 .l31-note,.liminal31-press .l31-note {color:#c3ccd9;font-size:.9rem}
 #liminal31 .l31-cta,.liminal31-press .l31-cta {display:inline-flex;align-items:center;min-height:44px;padding:8px 18px;border:1px solid #b4c6df;border-radius:8px;margin:8px 8px 8px 0;font-weight:600}
 .liminal31-press {margin:0;padding:clamp(20px,5vw,60px)}
@@ -62,12 +65,25 @@ def editorial():
             '”</blockquote><p>' + esc(ATTRIBUTION) + ' <a href="' + RADIO +
             '">Official Radio Hybrid website</a></p><p class="l31-note">' + esc(NOTICE) + '</p>')
 
+def living_bone_editorial():
+    byline = esc(ATTRIBUTION).replace(
+        "Radio Hybrid", f'<a href="{RADIO}">Radio Hybrid</a>', 1
+    )
+    return ('<section aria-labelledby="l31-editorial-title">'
+            '<h3 id="l31-editorial-title">Editorial Feedback</h3>'
+            '<figure class="l31-editorial-card">'
+            '<div class="l31-eyebrow">Living Bone</div>'
+            '<blockquote>“' + esc(QUOTE) + '”</blockquote>'
+            '<figcaption><p>' + byline + '</p>'
+            '<p class="l31-note">' + esc(NOTICE) + '</p></figcaption>'
+            '</figure></section>')
+
 def section():
     return ('<section id="liminal31" lang="en" aria-labelledby="liminal31-title" data-release="3.1.0">'
             '<div class="l31-inner"><div class="l31-eyebrow">LIMINAL MUSIC · Release 3.1</div>'
             '<h2 id="liminal31-title">Beyond the Threshold</h2>'
             '<p>Alex Lim — three chapters exploring the boundary between human and artificial intelligence.</p>'
-            '<h3>Official listening catalogue</h3>' + tracks() + editorial() +
+            '<h3>Official listening catalogue</h3>' + tracks() + living_bone_editorial() +
             '<p><a class="l31-cta" href="./press-kit-3.1.html">Press Kit 3.1</a>'
             f'<a class="l31-cta" href="{CHANNEL}">Official YouTube channel</a></p>'
             '<p class="l31-note">' + esc(RIGHTS) + '</p></div></section>')
@@ -154,7 +170,13 @@ def qa(root):
                 assert panel.locator("blockquote").inner_text() == "“" + QUOTE + "”"
                 assert panel.get_by_text(ATTRIBUTION, exact=False).is_visible()
                 assert panel.get_by_text(NOTICE, exact=True).is_visible()
-                assert panel.get_by_role("link", name="Official Radio Hybrid website").get_attribute("href") == RADIO
+                editorial_region = panel.get_by_role("region", name="Editorial Feedback")
+                editorial_card = editorial_region.locator("figure")
+                expect(editorial_card).to_have_count(1)
+                expect(editorial_card.get_by_text("Living Bone", exact=True)).to_be_visible()
+                expect(editorial_card.locator("figcaption")).to_contain_text(ATTRIBUTION)
+                assert editorial_card.get_by_role("link", name="Radio Hybrid", exact=True).get_attribute("href") == RADIO
+                expect(editorial_card.locator("img")).to_have_count(0)
                 for _, title, video, _ in TRACKS:
                     assert panel.get_by_role("link", name=f"Listen to {title} on YouTube").get_attribute("href") == f"https://www.youtube.com/watch?v={video}"
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Homepage overflow"
