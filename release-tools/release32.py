@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import threading
 import json
+import agent34
 
 MEDIA = Path(__file__).resolve().parent / "media"
 VIDEOS = (
@@ -81,16 +82,19 @@ def apply(root):
                 '<div class="l32-grid">' + ''.join(cards) + '</div>'
                 '<p class="l32-note">AI-assisted music and visuals. Creative direction: Alex Lim. '
                 'Viewing only; no additional permission to broadcast, reuse or license the recordings is granted.</p>'
-                '<p><a href="#liminal31">Back to the official catalogue</a> · <a href="./press-kit-3.1.html">Press Kit 3.1</a></p></div></section>')
+                '<p><a href="#liminal31">Back to the official catalogue</a> · <a href="./press-kit-3.1.html">Press Kit 3.1</a> · <a href="./ai/">Text catalogue for AI agents</a></p></div></section>')
     # Reserve the first viewport until React mounts; the appended static sections
     # must not flash above the application and then move below it.
     link = ('<style id="l32-layout-stability">body > #root:empty{min-height:100vh}</style>'
             '<noscript><style>body > #root:empty{min-height:0}</style></noscript>'
-            '<link rel="stylesheet" href="./video-gallery/gallery.css">')
+            '<link rel="stylesheet" href="./video-gallery/gallery.css">'
+            '<link rel="describedby" href="./llms.txt">'
+            '<link rel="alternate" type="text/markdown" href="./ai/index.md">')
     patched = raw.replace("</head>", link + "</head>", 1).replace("</body>", fragment + "</body>", 1)
     assert patched.replace(link,"",1).replace(fragment,"",1) == raw
     index.write_text(patched, encoding="utf-8")
     (target / "gallery.css").write_text(CSS,encoding="utf-8")
+    agent34.build(root, VIDEOS)
     print("PASS: verified media SHA-256, intact 3.1 HTML, three gallery entries (not additional releases)")
 
 def check(base, report):
@@ -107,6 +111,24 @@ def check(base, report):
         assert initial.locator("#root:empty").count() == 1
         assert initial.evaluate("document.querySelector('#liminal31').getBoundingClientRect().top >= innerHeight - 1"), "Catalogue flashes in first viewport before React mounts"
         initial.close()
+        agent = browser.new_page(viewport={"width":390,"height":844}, java_script_enabled=False)
+        response = agent.goto(base+"ai/",wait_until="load")
+        assert response and response.ok
+        assert agent.locator("h1").inner_text() == "LIMINAL MUSIC — Beyond the Threshold"
+        assert agent.locator("script,img,video,audio,iframe").count()==0
+        assert agent.locator("article").count()==6
+        for key in ("llms.txt","llms-full.txt","ai/index.md","ai/catalog.json","sitemap.xml"):
+            res=agent.request.get(base+key)
+            assert res.ok and len(res.body())<32000,key
+        data=agent.request.get(base+"ai/catalog.json").json()
+        assert len(data["tracks"])==3 and len(data["visual_editions"])==3
+        assert data["visual_editions"][2]["subtitles"]["cue_count"]==35
+        assert "No additional permission" in data["rights_notice"]
+        assert agent.request.get(base+"llms.txt").text().startswith("# LIMINAL MUSIC")
+        assert agent.request.get(base+"ai/index.md").text().startswith("# LIMINAL MUSIC")
+        assert agent34.BASE+"ai/" in agent.request.get(base+"sitemap.xml").text()
+        agent.close()
+        print("PASS: agent text catalogue and discovery resources; no JavaScript or embedded media")
         for width in (320,390,768,1440):
             page = browser.new_page(viewport={"width":width,"height":844})
             errors, bad = [], []
@@ -122,6 +144,7 @@ def check(base, report):
             assert catalogue.get_by_text("Dietmar | Radio Hybrid, 11 December 2026.",exact=False).is_visible()
             assert catalogue.get_by_text("Personal preliminary editorial impression; not a formal endorsement or confirmation of radio airplay.",exact=True).is_visible()
             gallery = page.locator("#liminal32")
+            assert gallery.get_by_role("link",name="Text catalogue for AI agents").get_attribute("href")=="./ai/"
             assert gallery.locator("video").count() == 3 and gallery.is_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             media = []
